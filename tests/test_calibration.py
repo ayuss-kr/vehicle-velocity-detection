@@ -102,3 +102,25 @@ def test_calibration_manager_perspective_strategy():
     assert manager.uses_ground_point is True
     with pytest.raises(CalibrationError):
         manager.set_pixels_per_meter(10.0)
+
+
+def test_perspective_auto_orders_counterclockwise_points():
+    # Counter-clockwise order starting at top-left: TL -> BL -> BR -> TR
+    cal = PerspectiveCalibration(
+        source_points=[(400, 100), (200, 500), (800, 500), (600, 100)],
+        target_width_m=10.0,
+        target_length_m=40.0,
+    )
+    assert cal.source_points == ((400.0, 100.0), (600.0, 100.0), (800.0, 500.0), (200.0, 500.0))
+    assert cal.points_to_meters((400, 100), (600, 100)) == pytest.approx(10.0, abs=1e-3)
+    assert cal.points_to_meters((400, 100), (200, 500)) == pytest.approx(40.0, abs=1e-3)
+
+
+def test_perspective_rejects_far_horizon_corridor_points():
+    cal = PerspectiveCalibration(
+        source_points=[(400, 280), (645, 290), (645, 425), (0, 420)],
+        target_width_m=16.0,
+        target_length_m=25.0,
+    )
+    # Near the top horizon bridge (y=220), far above the calibrated road zone
+    assert cal.pixel_to_world((500, 220)) is None

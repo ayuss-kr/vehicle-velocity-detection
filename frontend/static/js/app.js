@@ -306,6 +306,14 @@
     }
   }
 
+  function orderQuadPoints(pts) {
+    if (pts.length !== 4) return pts;
+    const byY = [...pts].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+    const topTwo = byY.slice(0, 2).sort((a, b) => a[0] - b[0]);
+    const bottomTwo = byY.slice(2).sort((a, b) => a[0] - b[0]);
+    return [topTwo[0], topTwo[1], bottomTwo[1], bottomTwo[0]];
+  }
+
   function updatePointsBadge() {
     const count = calibrationPoints.length;
     els.pointsBadge.textContent = `${count} / 4 points`;
@@ -396,6 +404,27 @@
     }
     ctx.stroke();
 
+    // Label Width (edge 1->2) and Length (edge 1->4) once all 4 corners exist
+    if (calibrationPoints.length === 4) {
+      const [p1, p2, , p4] = calibrationPoints;
+      const wLabel = `Width (${els.realWidthM.value || "?"}m)`;
+      const lLabel = `Length (${els.realLengthM.value || "?"}m)`;
+      ctx.font = `600 ${Math.round(12 * scale)}px Inter, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const drawEdgeTag = (text, x, y) => {
+        const padX = 6 * scale;
+        const h = 18 * scale;
+        const w = ctx.measureText(text).width + padX * 2;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+        ctx.fillRect(x - w / 2, y - h / 2, w, h);
+        ctx.fillStyle = "#e0f2fe";
+        ctx.fillText(text, x, y);
+      };
+      drawEdgeTag(wLabel, (p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2);
+      drawEdgeTag(lLabel, (p1[0] + p4[0]) / 2, (p1[1] + p4[1]) / 2);
+    }
+
     // Corner handles
     const radius = 8 * scale;
     ctx.font = `600 ${Math.round(13 * scale)}px Inter, sans-serif`;
@@ -474,6 +503,9 @@
     }
     if (calibrationPoints.length < 4) {
       calibrationPoints.push([x, y]);
+      if (calibrationPoints.length === 4) {
+        calibrationPoints = orderQuadPoints(calibrationPoints);
+      }
       updatePointsBadge();
       drawCalibrationCanvas();
       hideAlert();
@@ -487,8 +519,18 @@
   });
 
   const endDrag = () => {
+    if (draggingIndex !== -1 && calibrationPoints.length === 4) {
+      calibrationPoints = orderQuadPoints(calibrationPoints);
+      drawCalibrationCanvas();
+    }
     draggingIndex = -1;
   };
+  els.realWidthM.addEventListener("input", () => {
+    if (calibrationPoints.length === 4) drawCalibrationCanvas();
+  });
+  els.realLengthM.addEventListener("input", () => {
+    if (calibrationPoints.length === 4) drawCalibrationCanvas();
+  });
   els.calibrationCanvas.addEventListener("pointerup", endDrag);
   els.calibrationCanvas.addEventListener("pointercancel", endDrag);
 

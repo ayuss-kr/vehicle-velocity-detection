@@ -107,8 +107,9 @@ class PerspectiveCalibration(CalibrationStrategy):
 
     Maps image pixel coordinates on the road plane to a metric top-down
     bird's-eye plane (in metres) using a 3x3 perspective transform.
-    Points must be ordered around the perimeter of a known road rectangle:
-    ``[top_left, top_right, bottom_right, bottom_left]``.
+    The 4 corner points are automatically ordered as
+    ``[top_left, top_right, bottom_right, bottom_left]`` so clockwise or
+    counter-clockwise clicking works consistently.
     """
 
     source_points: Sequence[Point2D]
@@ -117,6 +118,7 @@ class PerspectiveCalibration(CalibrationStrategy):
     _matrix: np.ndarray = field(init=False, repr=False)
     _approx_ppm: float = field(init=False, repr=False)
     _quad_center_w_sign: float = field(init=False, repr=False)
+    _min_valid_w_abs: float = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         if len(self.source_points) != 4:
@@ -133,13 +135,14 @@ class PerspectiveCalibration(CalibrationStrategy):
             if not (np.isfinite(x) and np.isfinite(y)):
                 raise CalibrationError("Calibration coordinates must be finite numbers.")
 
+        pts = self._order_quad_points(pts)
         self.source_points = tuple(pts)
         self.target_width_m = float(self.target_width_m)
         self.target_length_m = float(self.target_length_m)
 
         if not self._is_valid_quad(pts):
             raise CalibrationError(
-                "The 4 calibration points must form a non-degenerate quadrilateral "
+                "The 4 calibration points must form a convex, non-degenerate quadrilateral "
                 "(no 3 collinear points and non-zero area)."
             )
 
@@ -161,16 +164,15 @@ class PerspectiveCalibration(CalibrationStrategy):
             )
         self._matrix = matrix.astype(np.float64)
 
-        # Record the homogeneous w-sign at the quad centroid so points behind
-        # the vanishing line (horizon) are safely rejected.
+        # Record the homogeneous w-sign at the quad centroid and minimum safe w
+        # relative to the top (far) edge so near-horizon points don't blow up.
         cx = sum(p[0] for p in pts) / 4.0
         cy = sum(p[1] for p in pts) / 4.0
-        w_center = (
-            self._matrix[2, 0] * cx
-            + self._matrix[2, 1] * cy
-            + self._matrix[2, 2]
-        )
+        w_center = self._eval_w(cx, cy)
         self._quad_center_w_sign = 1.0 if w_center >= 0 else -1.0
+
+        top_w_vals = [abs(self._eval_w(pts[0][0], pts[0][1])), abs(self._eval_w(pts[1][0], pts[1][1]))]
+        self._min_valid_w_abs = max(1e-6, 0.25 * min(top_w_vals))
 
         area_px = float(cv2.contourArea(src))
         area_m2 = self.target_width_m * self.target_length_m
@@ -184,9 +186,23 @@ class PerspectiveCalibration(CalibrationStrategy):
         )
 
     @staticmethod
+    def _order_quad_points(pts: Sequence[Point2D]) -> list[Point2D]:
+        """Order 4 points canonically as [top_left, top_right, bottom_right, bottom_left]."""
+        by_y = sorted(pts, key=lambda p: (p[1], p[0]))
+        top_two = sorted(by_y[:2], key=lambda p: p[0])
+        bottom_two = sorted(by_y[2:], key=lambda p: p[0])
+        return [top_two[0], top_two[1], bottom_two[1], bottom_two[0]]
+
+    def _eval_w(self, x: float, y: float) -> float:
+        m = self._matrix
+        return float(m[2, 0] * x + m[2, 1] * y + m[2, 2])
+
+    @staticmethod
     def _is_valid_quad(pts: Sequence[Point2D]) -> bool:
-        """Ensure non-zero area and that no 3 points are nearly collinear."""
+        """Ensure convex, non-zero area, and that no 3 points are nearly collinear."""
         src = np.array(pts, dtype=np.float32)
+        if not cv2.isContourConvex(src):
+            return False
         if float(cv2.contourArea(src)) < 25.0:
             return False
         for i in range(4):
@@ -213,16 +229,27 @@ class PerspectiveCalibration(CalibrationStrategy):
         """
         Project an image pixel coordinate onto the metric ground plane.
 
-        Returns ``None`` when the point lies on or behind the horizon line.
+        Returns ``None`` when the point lies near/behind the horizon line or
+        far outside the calibrated road corridor where perspective error explodes.
         """
         x, y = float(point[0]), float(point[1])
         m = self._matrix
         w = m[2, 0] * x + m[2, 1] * y + m[2, 2]
-        if w * self._quad_center_w_sign <= 1e-6:
+        if w * self._quad_center_w_sign <= self._min_valid_w_abs:
             return None
         wx = (m[0, 0] * x + m[0, 1] * y + m[0, 2]) / w
         wy = (m[1, 0] * x + m[1, 1] * y + m[1, 2]) / w
         if not (np.isfinite(wx) and np.isfinite(wy)):
+            return None
+
+        # Reject extreme extrapolation far outside the calibrated road corridor.
+        w_margin = max(self.target_width_m * 1.5, 10.0)
+        if (
+            wx < -w_margin
+            or wx > self.target_width_m + w_margin
+            or wy < -0.5 * self.target_length_m
+            or wy > 2.0 * self.target_length_m
+        ):
             return None
         return (float(wx), float(wy))
 

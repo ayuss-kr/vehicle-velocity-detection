@@ -6,12 +6,13 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import dataclass
+from statistics import median
 from typing import Deque, Dict, List, Optional, Tuple
 
 import config
 from services.calibration import CalibrationManager
 from services.tracking import TrackedVehicle, TrackingResult
-from utils.helpers import clamp, moving_average
+from utils.helpers import clamp
 from utils.logger import logger
 
 
@@ -125,9 +126,16 @@ class SpeedEstimator:
         )
 
         if len(history) >= self.min_frames:
-            # Compare against a point several frames ago for stability.
-            lookback = min(len(history) - 1, max(self.min_frames, self.smoothing_window))
-            prev_frame, prev_x, prev_y = history[-(lookback + 1)] if len(history) > lookback else history[0]
+            # Compare across ~0.4s (when available) to damp bounding-box jitter.
+            target_lookback = max(
+                self.min_frames,
+                self.smoothing_window,
+                int(round(self.fps * 0.4)),
+            )
+            lookback = min(len(history) - 1, target_lookback)
+            prev_frame, prev_x, prev_y = (
+                history[-(lookback + 1)] if len(history) > lookback else history[0]
+            )
             curr_frame, curr_x, curr_y = history[-1]
 
             frames_elapsed = curr_frame - prev_frame
@@ -140,20 +148,22 @@ class SpeedEstimator:
                 if distance_m is not None and time_s > 0:
                     raw_mps = distance_m / time_s
                     raw_kmh = raw_mps * 3.6
-                    raw_kmh = clamp(
-                        raw_kmh, config.MIN_SPEED_KMH, config.MAX_SPEED_KMH
-                    )
+                    # Discard impossible tracking jumps / horizon glitches instead
+                    # of letting them inflate the smoothed speed.
+                    if config.MIN_SPEED_KMH <= raw_kmh <= config.MAX_SPEED_KMH:
+                        samples = self._speed_samples[vehicle.track_id]
+                        samples.append(raw_kmh)
+                        if len(samples) > self.smoothing_window * 4:
+                            del samples[: len(samples) - self.smoothing_window * 2]
 
-                    samples = self._speed_samples[vehicle.track_id]
-                    samples.append(raw_kmh)
-                    # Bound sample list
-                    if len(samples) > self.smoothing_window * 4:
-                        del samples[: len(samples) - self.smoothing_window * 2]
-
-                    smoothed = moving_average(samples, self.smoothing_window)
-                    speed_kmh = smoothed
-                    speed_mps = smoothed / 3.6
-                    self._last_speed[vehicle.track_id] = smoothed
+                        recent = samples[-max(1, self.smoothing_window):]
+                        smoothed = float(median(recent))
+                        smoothed = clamp(
+                            smoothed, config.MIN_SPEED_KMH, config.MAX_SPEED_KMH
+                        )
+                        speed_kmh = smoothed
+                        speed_mps = smoothed / 3.6
+                        self._last_speed[vehicle.track_id] = smoothed
 
         return VehicleSpeed(
             track_id=vehicle.track_id,

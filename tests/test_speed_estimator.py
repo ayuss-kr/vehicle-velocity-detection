@@ -159,3 +159,17 @@ def test_perspective_speed_estimator_constant_metric_speed():
     # Both early (far) and late (near) estimates should stay close to 72 km/h
     assert speeds[0] == pytest.approx(72.0, abs=2.0)
     assert speeds[-1] == pytest.approx(72.0, abs=2.0)
+
+
+def test_video_processor_summarizes_median_not_peak():
+    from services.video_processor import VideoProcessor
+
+    samples = {
+        1: [60.0, 62.0, 59.0, 61.0, 240.0],  # 1 spike should not dominate
+        2: [70.0, 72.0, 68.0, 71.0],
+        3: [250.0],  # 1-sample ghost track ignored when mature tracks exist
+    }
+    summary = VideoProcessor._summarize_track_speeds(samples)
+    assert len(summary) == 2
+    assert summary[0] == pytest.approx(61.0)
+    assert summary[1] == pytest.approx(70.5)

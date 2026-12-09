@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import time
 import traceback
+from collections import defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from statistics import median
 from typing import Callable, Dict, List, Optional, Tuple
 
 import cv2
@@ -219,8 +221,8 @@ class VideoProcessor:
             raise ProcessingError(str(exc)) from exc
 
         seen_ids = set()
-        # Per-track peak speeds for summary stats
-        peak_speeds: Dict[int, float] = {}
+        # Per-track speed samples for robust median-per-vehicle summary stats
+        track_speed_samples: Dict[int, List[float]] = defaultdict(list)
         frame_idx = 0
         loop_start = time.perf_counter()
         capture_ref = capture
@@ -249,21 +251,18 @@ class VideoProcessor:
                     for v in tracking.vehicles:
                         seen_ids.add(v.track_id)
                     for item in speeds:
-                        if item.speed_kmh is None:
-                            continue
-                        prev = peak_speeds.get(item.track_id, 0.0)
-                        if item.speed_kmh > prev:
-                            peak_speeds[item.track_id] = item.speed_kmh
+                        if item.speed_kmh is not None:
+                            track_speed_samples[item.track_id].append(item.speed_kmh)
 
                     writer_ref.write(frame)
                     frame_idx += 1
                     job.processed_frames = frame_idx
                     job.vehicles_seen = len(seen_ids)
 
-                    peaks = list(peak_speeds.values())
-                    if peaks:
-                        job.max_speed_kmh = max(peaks)
-                        job.avg_speed_kmh = sum(peaks) / len(peaks)
+                    vehicle_speeds = self._summarize_track_speeds(track_speed_samples)
+                    if vehicle_speeds:
+                        job.max_speed_kmh = max(vehicle_speeds)
+                        job.avg_speed_kmh = sum(vehicle_speeds) / len(vehicle_speeds)
                     if job.started_at is not None:
                         job.processing_time_sec = time.perf_counter() - job.started_at
 
@@ -301,11 +300,13 @@ class VideoProcessor:
             self._notify(job, on_progress)
             finalize_browser_video(job.output_path, codec_used)
 
-            peaks_final: List[float] = list(peak_speeds.values())
+            vehicle_speeds_final = self._summarize_track_speeds(track_speed_samples)
             job.vehicles_seen = len(seen_ids)
-            job.max_speed_kmh = max(peaks_final) if peaks_final else 0.0
+            job.max_speed_kmh = max(vehicle_speeds_final) if vehicle_speeds_final else 0.0
             job.avg_speed_kmh = (
-                (sum(peaks_final) / len(peaks_final)) if peaks_final else 0.0
+                (sum(vehicle_speeds_final) / len(vehicle_speeds_final))
+                if vehicle_speeds_final
+                else 0.0
             )
             job.processing_time_sec = time.perf_counter() - (job.started_at or loop_start)
             job.progress = 100.0
@@ -355,6 +356,25 @@ class VideoProcessor:
                 capture_ref.release()
             if writer_ref is not None:
                 writer_ref.release()
+
+    @staticmethod
+    def _summarize_track_speeds(
+        track_samples: Dict[int, List[float]],
+        min_samples: int = 3,
+    ) -> List[float]:
+        """Compute one representative median speed per sufficiently tracked vehicle."""
+        mature = [
+            float(median(samples))
+            for samples in track_samples.values()
+            if len(samples) >= min_samples
+        ]
+        if mature:
+            return mature
+        return [
+            float(median(samples))
+            for samples in track_samples.values()
+            if samples
+        ]
 
     @staticmethod
     def _set_stage(
