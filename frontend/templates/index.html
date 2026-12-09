@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vehicle Speed Detection</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet" />
+</head>
+
+<body>
+  <main class="page">
+    <header class="header">
+      <div class="logo" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 17h14v-5H5z" />
+          <path d="M7 12V8l3-3h4l3 3v4" />
+          <circle cx="7.5" cy="17" r="1.5" />
+          <circle cx="16.5" cy="17" r="1.5" />
+        </svg>
+      </div>
+      <div>
+        <h1>Vehicle Speed Detection</h1>
+        <p>Upload a video to detect vehicles, track them, and estimate speed.</p>
+      </div>
+    </header>
+
+    <!-- Upload -->
+    <section id="uploadSection" class="panel" aria-label="Upload video">
+      <form id="uploadForm" novalidate>
+        <div id="dropZone" class="dropzone" tabindex="0" role="button"
+          aria-label="Drop a video file here or choose a file">
+          <input type="file" id="videoInput" accept=".mp4,.avi,.mov,.mkv,video/*" hidden />
+
+          <div id="dropEmpty" class="drop-empty">
+            <p>Drag and drop your video here</p>
+            <span>MP4, AVI, MOV, MKV · max {{ '%.0f'|format(max_size_gb) }} GB</span>
+            <button type="button" id="browseBtn" class="btn btn-secondary">Choose Video</button>
+          </div>
+
+          <div id="fileInfo" class="file-info is-hidden">
+            <strong id="fileName"></strong>
+            <span id="fileSize"></span>
+            <button type="button" id="clearFile" class="link-btn" aria-label="Remove file">Remove</button>
+          </div>
+        </div>
+
+        <div class="options">
+          <label>
+            Confidence
+            <input type="number" id="confidence" min="0.1" max="0.95" step="0.05" value="{{ confidence }}" />
+          </label>
+          <label>
+            Calibration Mode
+            <select id="calibrationMode">
+              <option value="uniform">Uniform (top-down / flat side)</option>
+              <option value="perspective">Perspective (4-point angled / elevated)</option>
+            </select>
+          </label>
+          <label id="uniformScaleField">
+            Pixels / meter
+            <input type="number" id="pixelsPerMeter" min="0.1" max="10000" step="0.1" value="{{ pixels_per_meter }}" />
+          </label>
+        </div>
+
+        <div id="perspectiveSection" class="perspective-box is-hidden">
+          <div class="perspective-head">
+            <div>
+              <strong>4-Point Road Calibration</strong>
+              <p>Click 4 corners of a road rectangle (1: top-left → 2: top-right → 3: bottom-right → 4: bottom-left).
+                Drag points to adjust.</p>
+            </div>
+            <span id="pointsBadge" class="badge">0 / 4 points</span>
+          </div>
+
+          <div class="options perspective-dims">
+            <label>
+              Road Width (meters)
+              <input type="number" id="realWidthM" min="0.5" max="500" step="0.5" value="{{ real_width_m }}" />
+            </label>
+            <label>
+              Zone Length (meters)
+              <input type="number" id="realLengthM" min="0.5" max="2000" step="0.5" value="{{ real_length_m }}" />
+            </label>
+          </div>
+
+          <p id="calibrationPlaceholder" class="cal-placeholder">
+            Choose a video above to preview a frame and click 4 corners on the road.
+          </p>
+
+          <div id="calibrationCanvasWrap" class="cal-canvas-wrap is-hidden">
+            <canvas id="calibrationCanvas"></canvas>
+            <div class="cal-toolbar">
+              <label class="cal-seek">
+                <span>Frame</span>
+                <input type="range" id="frameSeek" min="0" max="100" value="0" />
+              </label>
+              <div class="cal-actions">
+                <button type="button" id="undoPointBtn" class="btn btn-secondary btn-sm">Undo</button>
+                <button type="button" id="resetPointsBtn" class="btn btn-secondary btn-sm">Reset</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button type="submit" id="processBtn" class="btn btn-primary" disabled>Process Video</button>
+      </form>
+      <p id="alertBox" class="alert is-hidden" role="alert"></p>
+    </section>
+
+    <!-- Processing -->
+    <section id="processingSection" class="panel is-hidden" aria-live="polite" aria-label="Processing status">
+      <div class="progress-row">
+        <span id="stageLabel">Uploading…</span>
+        <span id="progressPct">0%</span>
+      </div>
+      <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"
+        id="progressTrack">
+        <div id="progressFill"></div>
+      </div>
+      <p id="statusMessage" class="status-text">Preparing…</p>
+
+      <div class="stats live-stats" aria-label="Live processing stats">
+        <div>
+          <span>Vehicles Detected</span>
+          <strong id="liveVehicles">0</strong>
+        </div>
+        <div>
+          <span>Average Speed</span>
+          <strong id="liveAvgSpeed">—</strong>
+        </div>
+        <div>
+          <span>Maximum Speed</span>
+          <strong id="liveMaxSpeed">—</strong>
+        </div>
+        <div>
+          <span>Frames</span>
+          <strong id="liveFrames">0</strong>
+        </div>
+        <div>
+          <span>Proc. FPS</span>
+          <strong id="liveFps">—</strong>
+        </div>
+        <div>
+          <span>Elapsed</span>
+          <strong id="liveTime">0 s</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- Results -->
+    <section id="resultsSection" class="panel is-hidden" aria-label="Results">
+      <div class="stats">
+        <div>
+          <span>Vehicles Detected</span>
+          <strong id="statVehicles">—</strong>
+        </div>
+        <div>
+          <span>Average Speed</span>
+          <strong id="statAvgSpeed">—</strong>
+        </div>
+        <div>
+          <span>Maximum Speed</span>
+          <strong id="statMaxSpeed">—</strong>
+        </div>
+        <div>
+          <span>Processing Time</span>
+          <strong id="statTime">—</strong>
+        </div>
+      </div>
+
+      <div class="videos">
+        <figure>
+          <figcaption>Original</figcaption>
+          <video id="originalVideo" controls playsinline preload="metadata"></video>
+        </figure>
+        <figure>
+          <figcaption>Processed</figcaption>
+          <video id="processedVideo" controls playsinline preload="metadata"></video>
+          <p id="videoError" class="alert is-hidden" role="alert"></p>
+        </figure>
+      </div>
+
+      <div class="actions">
+        <a id="downloadBtn" class="btn btn-primary" href="#" download>Download Processed Video</a>
+        <button type="button" id="resetBtn" class="btn btn-secondary">Process Another Video</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+
+</html>

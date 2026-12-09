@@ -1,0 +1,69 @@
+# Bytecode / caches
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*.sublime-project
+*.sublime-workspace
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Runtime data (keep folders via .gitkeep)
+uploads/*
+!uploads/.gitkeep
+outputs/*
+!outputs/.gitkeep
+logs/*
+!logs/.gitkeep
+weights/*
+!weights/.gitkeep
+
+# Model weights (downloaded on first run)
+*.pt
+*.pth
+*.onnx
+*.engine
+*.weights
+openh264*.dll
+
+# Secrets / local overrides
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Test / coverage / tooling
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.cache/
+
+# Notebooks / misc
+*.ipynb_checkpoints
+*.log
+tmp/
+temp/
+*.tmp
+*.bak
